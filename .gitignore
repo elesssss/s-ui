@@ -10,6 +10,18 @@ main
 tmp
 .sync*
 *.tar.gz
+# Frontend is a regular source directory tracked by this repository.
+# Ignore only its dependencies, build outputs, and local reports.
+/frontend/node_modules/
+/frontend/dist/
+/frontend_dist/
+/frontend/.vite/
+/frontend/.vitest/
+/frontend/coverage/
+/frontend/test-results/
+/frontend/playwright-report/
+/frontend/blob-report/
+/frontend/*.tsbuildinfo
 
 # local env files
 .env.local
@@ -30,3 +42,19 @@ windows/sui-*.exe
 # Editor directories and files
 .idea
 .vscode
+
+# L2TP/IPsec and s-ui build outputs (bin/ and web/html are ignored above)
+/sui-linux-*
+/l2tp-linux-*
+/libcronet.so
+*.test
+*.prof
+*.pprof
+
+# Go test coverage and reports; do not ignore *_test.go or *.test.ts sources
+/coverage/
+/coverage.out
+/coverage-*.out
+/coverage.html
+/coverage.xml
+/test-results/
