@@ -38,7 +38,7 @@
                 v-model="inbound.type"
                 hide-details
                 :label="$t('type')"
-                :items="Object.keys(inTypes).map((key,index) => ({title: key, value: Object.values(inTypes)[index]}))"
+                :items="Object.keys(inTypes).map((key,index) => ({title: key === 'L2TP' ? 'L2TP/IPsec' : key, value: Object.values(inTypes)[index]}))"
                 @update:model-value="changeType"
               />
             </v-col>
@@ -73,6 +73,10 @@
             style="margin-top: 10px;"
           >
             <v-window-item value="s">
+              <L2tp
+                v-if="inbound.type === inTypes.L2TP"
+                v-model:data="inbound"
+              />
               <Listen
                 v-if="!NoListen.includes(inbound.type)"
                 :data="inbound"
@@ -236,7 +240,9 @@
 
 <script lang="ts">
 import { PropType } from 'vue'
-import { InTypes, createInbound, Addr, ShadowTLS } from '@/types/inbounds'
+import L2tp from '@/components/protocols/L2tp.vue'
+import { validIPv4, validPrivatePool, validIKEPort } from '@/plugins/l2tpConnection'
+import { L2TP, InTypes, createInbound, Addr, ShadowTLS } from '@/types/inbounds'
 import { tls } from '@/types/tls'
 import DocLink from '@/components/DocLink.vue'
 import RandomUtil from '@/plugins/randomUtil'
@@ -263,7 +269,7 @@ import OutJsonVue from '@/components/OutJson.vue'
 import Data from '@/store/modules/data'
 export default {
   components: {
-    DocLink,
+    DocLink, L2tp,
     Listen, InTls, Hysteria2, Naive, Direct, Shadowsocks,
     Users, Hysteria, ShadowTls, TProxy, Multiplex, Tuic, Tun,
     AnyTls, Transport, AddrVue, OutJsonVue, Dial, Snell, Cloudflared
@@ -282,7 +288,7 @@ export default {
       loading: false,
       side: "s",
       inTypes: InTypes,
-      inboundWithUsers: ['mixed', 'socks', 'http', 'shadowsocks', 'vmess', 'trojan', 'naive', 'hysteria', 'shadowtls', 'tuic', 'hysteria2', 'vless', 'anytls', 'snell'],
+      inboundWithUsers: ['l2tp', 'mixed', 'socks', 'http', 'shadowsocks', 'vmess', 'trojan', 'naive', 'hysteria', 'shadowtls', 'tuic', 'hysteria2', 'vless', 'anytls', 'snell'],
       initUsers: {
         model: 'none',
         values: <(number | string)[]>[],
@@ -323,14 +329,19 @@ export default {
       OnlyTLS: [InTypes.Hysteria, InTypes.Hysteria2, InTypes.TUIC, InTypes.Naive, InTypes.AnyTls ],
       // tun brings its own interface options; cloudflared dials out to the
       // Cloudflare edge and sing-box rejects listen fields on it.
-      NoListen: [InTypes.Tun, InTypes.Cloudflared],
+      NoListen: [InTypes.L2TP, InTypes.Tun, InTypes.Cloudflared],
     }
   },
   computed: {
     validate() {
       if (this.inbound == undefined) return false
-      if (this.inbound.tag == "") return false
+      if (!this.inbound.tag?.trim()) return false
       if (this.inbound.listen_port > 65535 || this.inbound.listen_port < 1) return false
+      if (this.inbound.type === InTypes.L2TP) {
+        const vpn = this.inbound as L2TP
+        return !!vpn.psk && validIPv4(vpn.listen, true) && validIPv4(vpn.public_ip) &&
+          validPrivatePool(vpn.pool) && validIKEPort(vpn.listen_port)
+      }
       if (this.OnlyTLS.includes(this.inbound.type) && this.inbound.tls_id == 0) return false
       return true
     },
@@ -357,7 +368,9 @@ export default {
     async loadData(id: number) {
       this.loading = true
       const inboundArray = await Data().loadInbounds([id])
-      this.inbound = inboundArray[0]
+      const loaded = inboundArray[0]
+      if (!loaded || !this.visible || this.id !== id) return
+      this.inbound = loaded.type === InTypes.L2TP ? createInbound(loaded.type, loaded) : loaded
       if (this.HasInData.includes(this.inbound.type) && this.inbound.out_json == null) {
         this.inbound.out_json = {}
       }
@@ -399,7 +412,7 @@ export default {
       const prevConfig = noListen
         ? { id: this.inbound.id, tag: tag }
         : { id: this.inbound.id, tag: tag, listen: this.inbound.listen?? "::", listen_port: this.inbound.listen_port }
-      this.inbound = createInbound(this.inbound.type, prevConfig)
+      this.inbound = createInbound(this.inbound.type, { ...prevConfig, enable: this.inbound.enable })
       if (this.HasInData.includes(this.inbound.type)){
         this.inbound.addrs = []
         this.inbound.out_json = {}
@@ -417,7 +430,7 @@ export default {
       this.$emit('close')
     },
     async saveChanges() {
-      if (!this.$props.visible) return
+      if (!this.$props.visible || !this.validate) return
       // check duplicate tag
       const isDuplicatedTag = Data().checkTag("inbound", this.inbound.id, this.inbound.tag)
       if (isDuplicatedTag) return

@@ -168,7 +168,7 @@ func (s *ServerService) GetSingboxInfo() map[string]interface{} {
 	// GetInstance separately let a stop land in between, and this is the
 	// endpoint the dashboard polls every few seconds.
 	box := corePtr.GetInstance()
-	isRunning := box != nil
+	isRunning := box != nil && !applyFailed.Load() && len(corePtr.UnhealthyInbounds()) == 0
 	uptime := uint32(0)
 	if isRunning {
 		uptime = box.Uptime()

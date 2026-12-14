@@ -4,6 +4,7 @@ import (
 	suiAnytls "github.com/alireza0/s-ui/core/protocol/anytls"
 	suiHysteria "github.com/alireza0/s-ui/core/protocol/hysteria"
 	suiHysteria2 "github.com/alireza0/s-ui/core/protocol/hysteria2"
+	suiL2TP "github.com/alireza0/s-ui/core/protocol/l2tp"
 	suiShadowsocks "github.com/alireza0/s-ui/core/protocol/shadowsocks"
 	suiSnell "github.com/alireza0/s-ui/core/protocol/snell"
 	suiTrojan "github.com/alireza0/s-ui/core/protocol/trojan"
@@ -31,6 +32,10 @@ func (c *Core) UpdateInboundUsers(config []byte) (bool, error) {
 		return false, nil
 	}
 	switch options := inboundConfig.Options.(type) {
+	case *suiL2TP.Options:
+		if in, ok := inb.(interface{ UpdateUsers([]suiL2TP.User) error }); ok {
+			return true, in.UpdateUsers(options.Users)
+		}
 	case *option.VLESSInboundOptions:
 		if in, ok := inb.(*suiVless.Inbound); ok {
 			return true, in.UpdateUsers(options.Users)

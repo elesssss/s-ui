@@ -11,6 +11,10 @@ import (
 // Fill Inbound's out_json
 func FillOutJson(i *model.Inbound, hostname string) error {
 	switch i.Type {
+	case "l2tp":
+		i.OutJson = nil
+		i.Addrs = nil
+		return nil
 	case "direct", "tun", "redirect", "tproxy":
 		return nil
 	}

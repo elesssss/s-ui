@@ -1,6 +1,7 @@
 const DOCS_BASE = "https://sing-box.sagernet.org/configuration"
 
 export function inboundDoc(type: string): string {
+  if (type === 'l2tp') return ''
   return `${DOCS_BASE}/inbound/${type}/`
 }
 

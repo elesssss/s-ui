@@ -123,7 +123,7 @@ func (j *JsonService) getData(subId string) (*model.Client, []*model.Inbound, er
 		return nil, nil, err
 	}
 	var inbounds []*model.Inbound
-	err = db.Model(model.Inbound{}).Preload("Tls").Where("id in ? AND enable = ?", clientInbounds, true).Find(&inbounds).Error
+	err = db.Model(model.Inbound{}).Preload("Tls").Where("id in ? AND enable = ? AND type <> ?", clientInbounds, true, "l2tp").Find(&inbounds).Error
 	if err != nil {
 		return nil, nil, err
 	}
@@ -150,7 +150,7 @@ func (j *JsonService) getOutbounds(clientConfig json.RawMessage, inbounds []*mod
 		return nil, nil, err
 	}
 	for _, inData := range inbounds {
-		if len(inData.OutJson) < 5 {
+		if inData.Type == "l2tp" || len(inData.OutJson) < 5 {
 			continue
 		}
 		var outbound map[string]interface{}

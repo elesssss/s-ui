@@ -296,7 +296,9 @@ const clone = async (id: number) => {
   const newInbound = createInbound(inbound.type, { ...inbound,
     id: 0,
     tag: newTag,
-    listen_port: RandomUtil.randomIntRange(10000, 60000),
+    ...(inbound.type === 'l2tp'
+      ? { enable: false, psk: RandomUtil.randomSeq(32) }
+      : { listen_port: RandomUtil.randomIntRange(10000, 60000) }),
   })
   await Data().save("inbounds", "new", newInbound)
   cloneLoading.value = false

@@ -464,6 +464,7 @@ export default {
       client: createClient(),
       title: "add",
       loading: false,
+      requestId: 0,
       tab: "t1",
       clientConfig: <ClientConfig>{},
       links: <Link[]>[],
@@ -525,7 +526,11 @@ export default {
     percentColor() :string { return (this.client.up+this.client.down) >= this.client.volume ? 'error' : this.percent>90 ? 'warning' : 'success' },
   },
   watch: {
+    id(value: number) {
+      if (this.visible) this.updateData(value)
+    },
     visible(newValue) {
+      this.requestId++
       if (newValue) {
         this.updateData(this.$props.id)
       }
@@ -533,9 +538,15 @@ export default {
   },
   methods: {
     async updateData(id: number) {
+      const request = ++this.requestId
       if (id > 0) {
         this.loading = true
         const newData = await Data().loadClients(id)
+        if (!this.visible || request !== this.requestId || this.id !== id) return
+        if (newData.id !== id) {
+          this.closeModal()
+          return
+        }
         this.client = createClient(newData)
         this.title = "edit"
         this.clientConfig = <ClientConfig>this.client.config
@@ -544,7 +555,7 @@ export default {
       else {
         this.client = createClient()
         this.title = "add"
-        this.clientConfig = randomConfigs('client')
+        this.clientConfig = this.client.config as ClientConfig
       }
       this.links = this.client.links?.filter(l => l.type == 'local')?? []
       this.extLinks = this.client.links?.filter(l => l.type == 'external')?? []
@@ -557,7 +568,7 @@ export default {
       this.$emit('close')
     },
     async saveChanges() {
-      if (!this.$props.visible) return
+      if (!this.$props.visible || this.loading) return
       // check duplicate name
       const isDuplicateName = Data().checkClientName(this.$props.id, this.client.name)
       if (isDuplicateName) return

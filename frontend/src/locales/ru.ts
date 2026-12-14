@@ -1,4 +1,13 @@
 export default {
+  l2tp: {
+    description: "Только IPv4. Частная подсеть от /16 до /29. NAT-T использует UDP 4500.",
+    listen: "IPv4 для прослушивания",
+    port: "Порт IKE",
+    public: "Внешний IPv4 сервера",
+    psk: "Общий ключ IPsec (PSK)",
+    pool: "Пул IPv4 (CIDR)",
+    refresh: "Создать новый PSK",
+  },
   success: "успех",
   failed: "ошибка",
   enable: "Включить",

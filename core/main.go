@@ -53,6 +53,22 @@ func (c *Core) IsRunning() bool {
 	return c.isRunning
 }
 
+// UnhealthyInbounds snapshots component health without holding the Core lock
+// across callbacks. The lifecycle owner decides when to replace a listener.
+func (c *Core) UnhealthyInbounds() []string {
+	box := c.GetInstance()
+	if box == nil {
+		return nil
+	}
+	var tags []string
+	for _, in := range box.inbound.Inbounds() {
+		if h, ok := in.(interface{ HealthError() error }); ok && h.HealthError() != nil {
+			tags = append(tags, in.Tag())
+		}
+	}
+	return tags
+}
+
 // running returns the live box, or an error when the core is stopped. One
 // RLock, so a caller cannot see isRunning true and then find instance nil.
 func (c *Core) running() (*Box, error) {

@@ -242,7 +242,7 @@ func (s *ConfigService) startCoreLocked(bypassCooldown bool) error {
 		return nil
 	}
 	if corePtr.IsRunning() {
-		return nil
+		return s.InboundService.recoverInbounds()
 	}
 	if !bypassCooldown && coolingDown() {
 		logger.Info("start core cooldown ", startCooldown/time.Second, " seconds")
@@ -261,6 +261,9 @@ func (s *ConfigService) startCoreLocked(bypassCooldown bool) error {
 		logger.Error("start sing-box err:", err.Error())
 		return err
 	}
+	clear(pendingInbounds)
+	applyFailed.Store(false)
+	nextInboundRetry = time.Time{}
 	// Cleared on success, or one failure arms the cooldown forever.
 	failMu.Lock()
 	lastStartFailTime = time.Time{}
@@ -293,10 +296,8 @@ func (s *ConfigService) RestartCore() error {
 	return s.startCoreLocked(true)
 }
 
-func (s *ConfigService) restartCoreWithConfig(config json.RawMessage) error {
-	if !lifecycleMu.TryLock() {
-		return nil
-	}
+func (s *ConfigService) restartCoreWithConfig() error {
+	lifecycleMu.Lock()
 	defer lifecycleMu.Unlock()
 
 	if s.inMaintenance() {
@@ -311,7 +312,8 @@ func (s *ConfigService) restartCoreWithConfig(config json.RawMessage) error {
 			return err
 		}
 	}
-	rawConfig, err := s.GetConfig(string(config))
+	// Other saves can commit while this detached restart waits for the lock.
+	rawConfig, err := s.GetConfig("")
 	if err != nil {
 		logger.Error("restart sing-box err (get config):", err.Error())
 		return err
@@ -320,6 +322,9 @@ func (s *ConfigService) restartCoreWithConfig(config json.RawMessage) error {
 		logger.Error("restart sing-box err (start):", err.Error())
 		return err
 	}
+	clear(pendingInbounds)
+	applyFailed.Store(false)
+	nextInboundRetry = time.Time{}
 	logger.Info("sing-box restarted with new config")
 	return nil
 }
@@ -373,12 +378,18 @@ func (s *ConfigService) CheckOutbound(tag string, link string) core.CheckOutboun
 
 // Save applies one object's change. configBase is the ConfigStamp of the config
 // the caller's page was loaded with; a config save from a stale page is refused.
-func (s *ConfigService) Save(obj string, act string, data json.RawMessage, initUsers string, loginUser string, hostname string, configBase string) ([]string, error) {
-	var err error
+func (s *ConfigService) Save(obj string, act string, data json.RawMessage, initUsers string, loginUser string, hostname string, configBase string) (result []string, err error) {
+	var change inboundChange
+	var inboundIds []uint
+	serialized := obj == "clients" || obj == "inbounds"
+	if serialized {
+		lifecycleMu.Lock()
+		defer lifecycleMu.Unlock()
+	}
 	var objs []string = []string{obj}
 	// Set when the config object changed. The restart waits for the commit, or
 	// a later rollback leaves the core running a config that was never saved.
-	var restartWith json.RawMessage
+	var restartAfterCommit bool
 
 	db := database.GetDB()
 	tx := db.Begin()
@@ -394,10 +405,25 @@ func (s *ConfigService) Save(obj string, act string, data json.RawMessage, initU
 			return
 		}
 		if cErr := tx.Commit().Error; cErr != nil {
-			logger.Error("failed to commit config save: ", cErr)
+			err = common.NewErrorf("failed to commit config save: %v", cErr)
 			return
 		}
-		if restartWith != nil {
+		LastUpdate = time.Now().Unix()
+		if serialized {
+			if corePtr == nil || !corePtr.IsRunning() || s.inMaintenance() {
+				return
+			}
+			if len(inboundIds) > 0 {
+				err = s.InboundService.refreshUsersLocked(db, inboundIds)
+			} else if change.id != 0 || change.oldTag != "" {
+				err = s.InboundService.applyChange(change)
+			}
+			if err != nil {
+				err = common.NewErrorf("saved, but failed to apply: %v", err)
+			}
+			return
+		}
+		if restartAfterCommit {
 			// Detached: a restart takes seconds and this is an HTTP handler.
 			// The recover is required -- a panic here is outside gin's reach.
 			go func() {
@@ -406,7 +432,7 @@ func (s *ConfigService) Save(obj string, act string, data json.RawMessage, initU
 						logger.Error("panic while restarting core with new config: ", r)
 					}
 				}()
-				_ = s.restartCoreWithConfig(restartWith)
+				_ = s.restartCoreWithConfig()
 			}()
 			return
 		}
@@ -418,20 +444,15 @@ func (s *ConfigService) Save(obj string, act string, data json.RawMessage, initU
 
 	switch obj {
 	case "clients":
-		var inboundIds []uint
 		inboundIds, err = s.ClientService.Save(tx, act, data, hostname)
 		if err == nil && len(inboundIds) > 0 {
 			objs = append(objs, "inbounds")
-			err = s.InboundService.UpdateInboundsUsers(tx, inboundIds)
-			if err != nil {
-				return nil, common.NewErrorf("failed to update users for inbounds: %v", err)
-			}
 		}
 	case "tls":
 		err = s.TlsService.Save(tx, act, data, hostname)
 		objs = append(objs, "clients", "inbounds")
 	case "inbounds":
-		err = s.InboundService.Save(tx, act, data, initUsers, hostname)
+		err = s.InboundService.save(tx, act, data, initUsers, hostname, &change)
 		objs = append(objs, "clients")
 	case "outbounds":
 		err = s.OutboundService.Save(tx, act, data)
@@ -447,9 +468,7 @@ func (s *ConfigService) Save(obj string, act string, data json.RawMessage, initU
 		if err != nil {
 			return nil, err
 		}
-		configData := make(json.RawMessage, len(data))
-		copy(configData, data)
-		restartWith = configData
+		restartAfterCommit = true
 	case "settings":
 		remarkPrefix := s.SettingService.SubRemarkPrefix(tx)
 		err = s.SettingService.Save(tx, data)
@@ -476,13 +495,11 @@ func (s *ConfigService) Save(obj string, act string, data json.RawMessage, initU
 		Actor:    loginUser,
 		Key:      obj,
 		Action:   act,
-		Obj:      data,
+		Obj:      auditData(obj, data),
 	}).Error
 	if err != nil {
 		return nil, err
 	}
-
-	LastUpdate = time.Now().Unix()
 
 	return objs, nil
 }
@@ -520,6 +537,9 @@ func (s *ConfigService) GetChanges(actor string, chngKey string, count string) [
 	err := tx.Order("`id` desc").Limit(c).Scan(&chngs).Error
 	if err != nil {
 		logger.Warning(err)
+	}
+	for i := range chngs {
+		chngs[i].Obj = auditData(chngs[i].Key, chngs[i].Obj)
 	}
 	return chngs
 }

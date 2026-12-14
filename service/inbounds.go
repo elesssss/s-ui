@@ -2,6 +2,7 @@ package service
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"strconv"
@@ -104,8 +105,11 @@ func (s *InboundService) FromIds(ids []uint) ([]*model.Inbound, error) {
 }
 
 func (s *InboundService) Save(tx *gorm.DB, act string, data json.RawMessage, initUserIds string, hostname string) error {
-	var err error
+	return s.save(tx, act, data, initUserIds, hostname, nil)
+}
 
+func (s *InboundService) save(tx *gorm.DB, act string, data json.RawMessage, initUserIds string, hostname string, change *inboundChange) error {
+	var err error
 	switch act {
 	case "new", "edit":
 		var inbound model.Inbound
@@ -113,21 +117,60 @@ func (s *InboundService) Save(tx *gorm.DB, act string, data json.RawMessage, ini
 		if err != nil {
 			return err
 		}
+		if act == "new" && inbound.Id != 0 || act == "edit" && inbound.Id == 0 {
+			return common.NewError("invalid inbound id")
+		}
+		if inbound.Type == "l2tp" {
+			if err = validateL2TP(&inbound, data); err != nil {
+				return err
+			}
+		}
+		if err = checkUDPBindings(tx, &inbound); err != nil {
+			return err
+		}
+		if act == "new" && initUserIds != "" {
+			parts := strings.Split(initUserIds, ",")
+			unique := make([]string, 0, len(parts))
+			seen := make(map[uint64]bool)
+			for _, part := range parts {
+				id, e := strconv.ParseUint(strings.TrimSpace(part), 10, 64)
+				if e != nil || id == 0 {
+					return common.NewError("invalid client id")
+				}
+				if !seen[id] {
+					unique = append(unique, strconv.FormatUint(id, 10))
+					seen[id] = true
+				}
+			}
+			if inbound.Type == "l2tp" {
+				var count int64
+				if err := tx.Model(&model.Client{}).Where("id IN ?", unique).Count(&count).Error; err != nil {
+					return err
+				}
+				if count != int64(len(unique)) {
+					return common.NewError("unknown L2TP client")
+				}
+			}
+			initUserIds = strings.Join(unique, ",")
+		}
 		if inbound.TlsId > 0 {
 			err = tx.Model(model.Tls{}).Where("id = ?", inbound.TlsId).Find(&inbound.Tls).Error
 			if err != nil {
 				return err
 			}
 		}
+		var old model.Inbound
 		var oldTag string
 		if act == "edit" {
-			err = tx.Model(model.Inbound{}).Select("tag").Where("id = ?", inbound.Id).Find(&oldTag).Error
+			err = tx.Model(model.Inbound{}).Select("type", "tag").Where("id = ?", inbound.Id).First(&old).Error
+			oldTag = old.Tag
 			if err != nil {
 				return err
 			}
 		}
 
-		if corePtr.IsRunning() {
+		deferred := change != nil && (inbound.Type == "l2tp" || old.Type == "l2tp")
+		if !deferred && corePtr != nil && corePtr.IsRunning() {
 			if act == "edit" {
 				err = corePtr.RemoveInbound(oldTag)
 				if err != nil && err != os.ErrInvalid {
@@ -189,23 +232,33 @@ func (s *InboundService) Save(tx *gorm.DB, act string, data json.RawMessage, ini
 		if err != nil {
 			return err
 		}
+		if inbound.Type == "l2tp" {
+			if err = backfillBound(tx, []uint{inbound.Id}); err != nil {
+				return err
+			}
+		}
+		if deferred {
+			*change = inboundChange{id: inbound.Id, oldTag: oldTag}
+		}
 	case "del":
 		var tag string
 		err = json.Unmarshal(data, &tag)
 		if err != nil {
 			return err
 		}
-		if corePtr.IsRunning() {
+		var old model.Inbound
+		if err = tx.Select("id", "type").Where("tag = ?", tag).First(&old).Error; err != nil {
+			return err
+		}
+		if change != nil && old.Type == "l2tp" {
+			*change = inboundChange{id: old.Id, oldTag: tag, deleted: true}
+		} else if corePtr != nil && corePtr.IsRunning() {
 			err = corePtr.RemoveInbound(tag)
 			if err != nil && err != os.ErrInvalid {
 				return err
 			}
 		}
-		var id uint
-		err = tx.Model(model.Inbound{}).Select("id").Where("tag = ?", tag).Scan(&id).Error
-		if err != nil {
-			return err
-		}
+		id := old.Id
 		err = s.ClientService.UpdateClientsOnInboundDelete(tx, id, tag)
 		if err != nil {
 			return err
@@ -231,7 +284,11 @@ func (s *InboundService) UpdateOutJsons(tx *gorm.DB, inboundIds []uint, hostname
 		if err != nil {
 			return err
 		}
-		err = tx.Model(model.Inbound{}).Where("tag = ?", inbound.Tag).Update("out_json", inbound.OutJson).Error
+		updates := map[string]any{"out_json": inbound.OutJson}
+		if inbound.Type == "l2tp" {
+			updates["addrs"] = nil
+		}
+		err = tx.Model(model.Inbound{}).Where("tag = ?", inbound.Tag).Updates(updates).Error
 		if err != nil {
 			return err
 		}
@@ -248,6 +305,11 @@ func (s *InboundService) GetAllConfig(db *gorm.DB) ([]json.RawMessage, error) {
 		return nil, err
 	}
 	for _, inbound := range inbounds {
+		if inbound.Type == "l2tp" {
+			if err := validateL2TP(inbound, inbound.Options); err != nil {
+				return nil, err
+			}
+		}
 		inboundJson, err := inbound.MarshalJSON()
 		if err != nil {
 			return nil, err
@@ -263,13 +325,16 @@ func (s *InboundService) GetAllConfig(db *gorm.DB) ([]json.RawMessage, error) {
 
 func (s *InboundService) hasUser(inboundType string) bool {
 	switch inboundType {
-	case "mixed", "socks", "http", "shadowsocks", "vmess", "trojan", "naive", "hysteria", "shadowtls", "tuic", "hysteria2", "vless", "anytls", "snell":
+	case "l2tp", "mixed", "socks", "http", "shadowsocks", "vmess", "trojan", "naive", "hysteria", "shadowtls", "tuic", "hysteria2", "vless", "anytls", "snell":
 		return true
 	}
 	return false
 }
 
 func (s *InboundService) fetchUsers(db *gorm.DB, inboundType string, condition string, args []any, inbound map[string]interface{}) ([]json.RawMessage, error) {
+	if inboundType == "l2tp" {
+		return l2tpUsers(db, condition, args)
+	}
 	if inboundType == "shadowtls" {
 		version, _ := inbound["version"].(float64)
 		if int(version) < 3 {
@@ -387,57 +452,88 @@ func (s *InboundService) enabledClientNames(tx *gorm.DB, inboundId uint) (map[st
 }
 
 func (s *InboundService) UpdateInboundsUsers(tx *gorm.DB, ids []uint) error {
-	// Held for the whole loop below, which interleaves DB queries with core
-	// calls. Re-reading the instance after each query would let a restart
-	// swap the box mid-loop; a nil here just means the core is down.
+	lifecycleMu.Lock()
+	defer lifecycleMu.Unlock()
+	return s.refreshUsersLocked(tx, ids)
+}
+
+func (s *InboundService) refreshUsersLocked(tx *gorm.DB, ids []uint) error {
+	if corePtr.GetInstance() == nil {
+		return nil
+	}
+	var result error
+	for _, id := range ids {
+		if err := s.updateUsersLocked(tx, id); err != nil {
+			// A failed refresh must never leave a revoked PPP account active.
+			var row model.Inbound
+			if e := tx.Select("tag", "type").First(&row, id).Error; e != nil {
+				_ = corePtr.Stop()
+				return errors.Join(result, err, e)
+			}
+			result = errors.Join(result, fmt.Errorf("inbound %q: %w", row.Tag, err))
+			queueInbound(id, row.Tag)
+			if closeErr := s.removeLive(row.Tag); closeErr != nil {
+				_ = corePtr.Stop()
+				return errors.Join(result, closeErr)
+			}
+		} else {
+			clearPendingInbound(id)
+		}
+	}
+	return result
+}
+
+func (s *InboundService) updateUsersLocked(tx *gorm.DB, id uint) error {
+	// lifecycleMu keeps the same Box active through the database reads.
 	box := corePtr.GetInstance()
 	if box == nil {
 		return nil
 	}
-	var inbounds []*model.Inbound
-	// A disabled inbound is not in the core, and re-adding it here would turn it back on
-	err := tx.Model(model.Inbound{}).Preload("Tls").Where("id in ? AND enable = ?", ids, true).Find(&inbounds).Error
+	var inbound model.Inbound
+	err := tx.Preload("Tls").First(&inbound, id).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil
+	}
+	if err != nil || !inbound.Enable {
+		return err
+	}
+	if inbound.Type == "l2tp" {
+		if err := validateL2TP(&inbound, inbound.Options); err != nil {
+			return err
+		}
+	}
+	inboundConfig, err := inbound.MarshalJSON()
 	if err != nil {
 		return err
 	}
-	for _, inbound := range inbounds {
-		inboundConfig, err := inbound.MarshalJSON()
-		if err != nil {
-			return err
-		}
-		inboundConfig, err = s.addUsers(tx, inboundConfig, inbound.Id, inbound.Type)
-		if err != nil {
-			return err
-		}
-
-		handled, err := corePtr.UpdateInboundUsers(inboundConfig)
-		if err != nil {
-			return err
-		}
-		if handled {
-			// Disconnect only users no longer enabled on this inbound
-			keep, err := s.enabledClientNames(tx, inbound.Id)
-			if err != nil {
-				return err
-			}
-			closed := box.SessionTracker().CloseByInboundUsers(inbound.Tag, keep)
-			cut := corePtr.CloseInboundUserSessions(inbound.Tag, keep)
-			logger.Debug("updated users of inbound ", inbound.Tag, " in place, closed ", closed, " stale connections and ", cut, " sessions")
-			continue
-		}
-
-		// Fallback: full restart for protocols without in-place user updates
-		err = corePtr.RemoveInbound(inbound.Tag)
-		if err != nil && err != os.ErrInvalid {
-			return err
-		}
-		box.SessionTracker().CloseByInbound(inbound.Tag)
-		err = corePtr.AddInbound(inboundConfig)
-		if err != nil {
-			return err
-		}
+	inboundConfig, err = s.addUsers(tx, inboundConfig, inbound.Id, inbound.Type)
+	if err != nil {
+		return err
 	}
-	return nil
+
+	handled, err := corePtr.UpdateInboundUsers(inboundConfig)
+	if err != nil {
+		return err
+	}
+	if handled {
+		// Disconnect only users no longer enabled on this inbound
+		keep, err := s.enabledClientNames(tx, inbound.Id)
+		if err != nil {
+			return err
+		}
+		closed := box.SessionTracker().CloseByInboundUsers(inbound.Tag, keep)
+		cut := corePtr.CloseInboundUserSessions(inbound.Tag, keep)
+		logger.Debug("updated users of inbound ", inbound.Tag, " in place, closed ", closed, " stale connections and ", cut, " sessions")
+		return nil
+	}
+
+	// Fallback: full restart for protocols without in-place user updates
+	err = corePtr.RemoveInbound(inbound.Tag)
+	if err != nil && err != os.ErrInvalid {
+		return err
+	}
+	box.SessionTracker().CloseByInbound(inbound.Tag)
+	return corePtr.AddInbound(inboundConfig)
 }
 
 func (s *InboundService) RestartInbounds(tx *gorm.DB, ids []uint) error {

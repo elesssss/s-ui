@@ -1,4 +1,13 @@
 export default {
+  l2tp: {
+    description: "فقط IPv4 با محدوده خصوصی /16 تا /29. پورت NAT-T برابر UDP 4500 است.",
+    listen: "آدرس شنود IPv4",
+    port: "درگاه IKE",
+    public: "IPv4 عمومی سرور",
+    psk: "کلید مشترک IPsec",
+    pool: "محدوده IPv4 (CIDR)",
+    refresh: "تولید PSK جدید",
+  },
   success: "موفق",
   failed: "خطا",
   enable: "فعال",

@@ -184,7 +184,7 @@
 import DatePick from '@/components/DateTime.vue'
 import { push } from 'notivue'
 import RandomUtil from '@/plugins/randomUtil'
-import { Client, createClient, randomConfigs } from '@/types/clients'
+import { Client, createClient } from '@/types/clients'
 import { i18n } from '@/locales'
 import Data from '@/store/modules/data'
 import type { PropType } from 'vue'
@@ -273,7 +273,6 @@ export default {
         this.clients.push(createClient({
           enable: true,
           name: name,
-          config: randomConfigs(name),
           inbounds: this.bulkData.clientInbounds.length > 0 ? this.bulkData.clientInbounds.sort() : [],
           links: [],
           volume: this.bulkData.Volume*(1024 ** 3),

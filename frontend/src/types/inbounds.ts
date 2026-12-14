@@ -13,6 +13,7 @@ export const InTypes = {
   HTTP: 'http',
   Shadowsocks: 'shadowsocks',
   Snell: 'snell',
+  L2TP: 'l2tp',
   VMess: 'vmess',
   Trojan: 'trojan',
   Naive: 'naive',
@@ -67,6 +68,19 @@ interface InboundBasics extends Listen {
 interface ShadowTLSHandShake extends Dial {
   server: string
   server_port: number
+}
+
+export interface L2TP extends InboundBasics {
+  public_ip: string
+  psk: string
+  pool: string
+  limits?: {
+    sessions?: number
+    connections?: number
+    connections_per_user?: number
+    udp_nat_per_session?: number
+    memory_bytes?: number
+  }
 }
 
 export interface Direct extends InboundBasics {
@@ -220,6 +234,7 @@ type InterfaceMap = {
   socks: SOCKS
   http: SOCKS
   shadowsocks: Shadowsocks
+  l2tp: L2TP
   snell: Snell
   vmess: VMess
   trojan: Trojan
@@ -246,6 +261,7 @@ const defaultValues: Record<InType, Inbound> = {
   socks: <SOCKS>{ type: InTypes.SOCKS },
   http: <HTTP>{ type: InTypes.HTTP, tls_id: 0 },
   shadowsocks: <Shadowsocks>{ type: InTypes.Shadowsocks, method: 'none' },
+  l2tp: <L2TP>{ type: InTypes.L2TP, listen: '0.0.0.0', listen_port: 500, public_ip: '', pool: '10.20.0.0/24', tls_id: 0 },
   snell: <Snell>{ type: InTypes.Snell, version: 6 },
   vmess: <VMess>{ type: InTypes.VMess, tls_id: 0, transport: {} },
   trojan: <Trojan>{ type: InTypes.Trojan, tls_id: 0, transport: {} },
@@ -269,6 +285,9 @@ const defaultValues: Record<InType, Inbound> = {
 // inbound that cannot start.
 function generateSecrets(inbound: { type: InType, psk?: string, version?: number, password?: string }) {
   switch (inbound.type) {
+    case InTypes.L2TP:
+      if (!inbound.psk) inbound.psk = RandomUtil.randomSeq(32)
+      break
     case InTypes.Snell:
       // sing-box requires a psk of 12-255 bytes.
       if (!inbound.psk) inbound.psk = RandomUtil.randomSeq(32)

@@ -12,6 +12,9 @@ services:
     ports:
       - "2095:2095"
       - "2096:2096"
+      # Enable with an L2TP-capable image and matching IKE port.
+      # - "500:500/udp"
+      # - "4500:4500/udp"
     networks:
       - s-ui
     entrypoint: "./entrypoint.sh"

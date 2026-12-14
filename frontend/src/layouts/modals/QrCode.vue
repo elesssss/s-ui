@@ -132,6 +132,11 @@
                   :size="size"
                   :margin="1"
                   style="border-radius: .5rem; cursor: copy;"
+                  role="button"
+                  tabindex="0"
+                  :aria-label="l.remark || $t('copyToClipboard')"
+                  @keydown.enter.prevent="copyToClipboard(l.uri)"
+                  @keydown.space.prevent="copyToClipboard(l.uri)"
                   @click="copyToClipboard(l.uri)"
                 />
               </v-col>
@@ -149,7 +154,8 @@ import Data from '@/store/modules/data'
 import Clipboard from 'clipboard'
 import { i18n } from '@/locales'
 import { push } from 'notivue'
-import { Client } from '@/types/clients'
+import { l2tpConnectionLinks } from '@/plugins/l2tpConnection'
+import type { Client, Link } from '@/types/clients'
 
 export default {
   components: { QrcodeVue },
@@ -162,6 +168,8 @@ export default {
     return {
       tab: "sub",
       client: <Client>{},
+      nativeLinks: [] as Link[],
+      requestId: 0,
       loading: false,
     }
   },
@@ -182,7 +190,7 @@ export default {
       return "ghostlane://add/" + this.clientSub
     },
     clientLinks() {
-      return this.client.links?? []
+      return [...(this.client.links ?? []), ...this.nativeLinks]
     },
     size() {
       if (window.innerWidth > 380) return 300
@@ -191,19 +199,32 @@ export default {
     }
   },
   watch: {
-    visible(v) {
-      if (v) {
-        this.tab = "sub"
-        this.load()
-      }
-    },
+    visible: { immediate: true, handler() { this.load() } },
+    id() { this.load() },
   },
   methods: {
     async load() {
-      this.loading = true
-      const newData = await Data().loadClients(this.$props.id)
-      this.client = newData
-      this.loading = false
+      const request = ++this.requestId
+      const id = this.id
+      this.tab = 'sub'
+      this.nativeLinks = []
+      this.client = {} as Client
+      this.loading = this.visible && id > 0
+      if (!this.loading) return
+      try {
+        const client = await Data().loadClients(id)
+        if (request !== this.requestId || client.id !== id) return
+        this.client = client
+        if (!client.config?.l2tp?.password) return
+        const vpnIds = new Set(Data().inbounds.filter(i => i.type === 'l2tp').map(i => i.id))
+        const ids = (client.inbounds ?? []).filter(i => Number.isInteger(i) && i > 0 && vpnIds.has(i))
+        if (!ids.length) return
+        const inbounds = await Data().loadInbounds(ids)
+        if (request !== this.requestId) return
+        this.nativeLinks = l2tpConnectionLinks(client, inbounds)
+      } finally {
+        if (request === this.requestId) this.loading = false
+      }
     },
     copyToClipboard(txt:string) {
       const hiddenButton = document.createElement('button')

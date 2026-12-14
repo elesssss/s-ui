@@ -1,7 +1,19 @@
-import { describe, it, expect, vi, afterEach } from 'vitest'
+import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest'
+import { i18n } from '@/locales'
 import { FindDiff, HumanReadable } from './utils'
 
-// The formatters render through i18n, so these assert the English strings.
+it('defaults to simplified Chinese without a saved locale', () => {
+  expect(i18n.global.locale.value).toBe('zhHans')
+  expect(HumanReadable.formatSecond(59)).toBe('59秒')
+  expect(HumanReadable.remainedDays(0)).toBe('无限')
+})
+
+function useEnglishLocale() {
+  const previous = i18n.global.locale.value
+  i18n.global.locale.value = 'en'
+  return () => { i18n.global.locale.value = previous }
+}
+
 describe('HumanReadable.sizeFormat', () => {
   it('renders a dash for nothing to show', () => {
     expect(HumanReadable.sizeFormat(0)).toBe('-')
@@ -44,6 +56,8 @@ describe('HumanReadable.packetFormat', () => {
 })
 
 describe('HumanReadable.formatSecond', () => {
+  beforeEach(useEnglishLocale)
+
   it('scales through minutes, hours and days', () => {
     expect(HumanReadable.formatSecond(59)).toBe('59s')
     expect(HumanReadable.formatSecond(60)).toBe('1m')
@@ -64,6 +78,8 @@ describe('HumanReadable.formatSecond', () => {
 })
 
 describe('HumanReadable.remainedDays', () => {
+  beforeEach(useEnglishLocale)
+
   afterEach(() => { vi.useRealTimers() })
 
   const freeze = (iso: string) => {

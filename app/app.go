@@ -54,6 +54,13 @@ func (a *APP) Init() error {
 }
 
 func (a *APP) Start() error {
+	// Database restores restart the app without calling Init again. Migrate
+	// before cron can request a core start, and keep the panel available
+	// for repairs if an imported account has invalid data.
+	if err := service.BackfillL2TP(); err != nil {
+		logger.Error("L2TP account migration: ", err)
+	}
+
 	loc, err := a.SettingService.GetTimeLocation()
 	if err != nil {
 		return err

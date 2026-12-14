@@ -79,8 +79,10 @@ export function updateConfigs(configs: Config, newUserName: string): Config {
 
 export function shuffleConfigs(configs: Config, key?: string) {
   const keys = key ? [key] : Object.keys(configs)
+  const shared = RandomUtil.randomSeq(10)
   keys.forEach(k => {
     switch (k) {
+      case "l2tp":
       case "mixed":
       case "socks":
       case "http":
@@ -88,7 +90,7 @@ export function shuffleConfigs(configs: Config, key?: string) {
       case "trojan":
       case "naive":
       case "hysteria2":
-        configs[k].password = RandomUtil.randomSeq(10)
+        configs[k].password = shared
         break
       case "shadowsocks":
         configs[k].password = RandomUtil.randomShadowsocksPassword(32)
@@ -100,13 +102,13 @@ export function shuffleConfigs(configs: Config, key?: string) {
         configs[k].password = RandomUtil.randomShadowsocksPassword(32)
         break
       case "hysteria":
-        configs[k].auth_str = RandomUtil.randomSeq(10)
+        configs[k].auth_str = shared
         break
       case "snell":
         configs[k].userkey = RandomUtil.randomSeq(32)
         break
       case "tuic":
-        configs[k].password = RandomUtil.randomSeq(10)
+        configs[k].password = shared
         configs[k].uuid = RandomUtil.randomUUID()
         break
       case "vmess":
@@ -123,6 +125,7 @@ export function randomConfigs(user: string): Config {
   const ssPassword32 = RandomUtil.randomShadowsocksPassword(32)
   const uuid = RandomUtil.randomUUID()
   return {
+    l2tp: { name: user, password: mixedPassword },
     mixed: {
       username: user,
       password: mixedPassword,
@@ -194,8 +197,18 @@ export function createClient<T extends Client>(json?: Partial<T>): Client {
   // default: both would otherwise leak into every client created afterwards.
   const defaultObject: Client = { ...structuredClone(defaultClient), name: RandomUtil.randomSeq(8), ...(json || {}) }
 
-  // Add missing config
-  defaultObject.config = { ...randomConfigs(defaultObject.name), ...defaultObject.config }
+  // Inspect persisted credentials before adding random defaults.
+  const saved = defaultObject.config ?? {}
+  const defaults = randomConfigs(defaultObject.name)
+  const candidates = ['l2tp', 'mixed', 'socks', 'http', 'anytls', 'trojan', 'naive', 'hysteria2', 'tuic']
+    .map(key => saved[key]?.password)
+  candidates.push(saved.hysteria?.auth_str)
+  const password = candidates.find((v): v is string => typeof v === 'string' && v.length > 0)
+  defaultObject.config = {
+    ...defaults,
+    ...saved,
+    l2tp: { name: defaultObject.name, password: password ?? defaults.l2tp.password },
+  }
   
   return defaultObject
 }

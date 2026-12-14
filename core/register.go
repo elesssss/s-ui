@@ -4,6 +4,7 @@ import (
 	suiAnytls "github.com/alireza0/s-ui/core/protocol/anytls"
 	suiHysteria "github.com/alireza0/s-ui/core/protocol/hysteria"
 	suiHysteria2 "github.com/alireza0/s-ui/core/protocol/hysteria2"
+	suiL2TP "github.com/alireza0/s-ui/core/protocol/l2tp"
 	suiShadowsocks "github.com/alireza0/s-ui/core/protocol/shadowsocks"
 	suiSnell "github.com/alireza0/s-ui/core/protocol/snell"
 	suiTrojan "github.com/alireza0/s-ui/core/protocol/trojan"
@@ -60,6 +61,7 @@ import (
 func InboundRegistry() *inbound.Registry {
 	registry := inbound.NewRegistry()
 
+	suiL2TP.RegisterInbound(registry)
 	tun.RegisterInbound(registry)
 	redirect.RegisterRedirect(registry)
 	redirect.RegisterTProxy(registry)

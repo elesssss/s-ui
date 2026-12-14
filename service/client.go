@@ -83,6 +83,9 @@ func (s *ClientService) Save(tx *gorm.DB, act string, data json.RawMessage, host
 		if err = s.validateClientName(tx, &client); err != nil {
 			return nil, err
 		}
+		if err = ensureL2TPClient(tx, &client, act == "edit"); err != nil {
+			return nil, err
+		}
 		if err = setConfigIdentity(&client); err != nil {
 			return nil, err
 		}
@@ -127,6 +130,9 @@ func (s *ClientService) Save(tx *gorm.DB, act string, data json.RawMessage, host
 				return nil, common.NewErrorf("duplicate client name %q in request", client.Name)
 			}
 			seen[client.Name] = true
+			if err = ensureL2TPClient(tx, client, false); err != nil {
+				return nil, err
+			}
 			if err = setConfigIdentity(client); err != nil {
 				return nil, err
 			}
@@ -370,7 +376,7 @@ func (s *ClientService) UpdateClientsOnInboundAdd(tx *gorm.DB, initIds string, i
 			})
 		}
 		for _, clientLink := range clientLinks {
-			if clientLink["remark"] != inbound.Tag {
+			if clientLink["type"] != "local" || clientLink["remark"] != inbound.Tag {
 				newClientLinks = append(newClientLinks, clientLink)
 			}
 		}
@@ -418,7 +424,7 @@ func (s *ClientService) UpdateClientsOnInboundDelete(tx *gorm.DB, id uint, tag s
 		var clientLinks, newClientLinks []map[string]string
 		json.Unmarshal(client.Links, &clientLinks)
 		for _, clientLink := range clientLinks {
-			if clientLink["remark"] != tag {
+			if clientLink["type"] != "local" || clientLink["remark"] != tag {
 				newClientLinks = append(newClientLinks, clientLink)
 			}
 		}
@@ -725,6 +731,9 @@ func (s *ClientService) findInboundsChanges(tx *gorm.DB, client *model.Client, f
 	if fillOmitted {
 		client.Links = oldClient.Links
 		client.Config = oldClient.Config
+		if err := ensureL2TPClient(tx, client, false); err != nil {
+			return nil, err
+		}
 	}
 	err = json.Unmarshal(oldClient.Inbounds, &oldInboundIds)
 	if err != nil {

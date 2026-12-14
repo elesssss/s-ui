@@ -16,7 +16,11 @@ func TestSubsSkipDisabledInbounds(t *testing.T) {
 		t.Fatal(err)
 	}
 	db := database.GetDB()
-	inbounds := []model.Inbound{{Type: "mixed", Tag: "on", Enable: true}, {Type: "mixed", Tag: "off", Enable: true}}
+	inbounds := []model.Inbound{
+		{Type: "mixed", Tag: "on", Enable: true},
+		{Type: "mixed", Tag: "off", Enable: true},
+		{Type: "l2tp", Tag: "vpn", Enable: true, OutJson: json.RawMessage(`{"type":"mixed","tag":"stale"}`)},
+	}
 	if err := db.Create(&inbounds).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -26,10 +30,12 @@ func TestSubsSkipDisabledInbounds(t *testing.T) {
 	client := model.Client{
 		Name:     "alice",
 		Enable:   true,
-		Inbounds: json.RawMessage(`[1,2]`),
+		Inbounds: json.RawMessage(`[1,2,3]`),
 		Links: json.RawMessage(`[
 			{"type":"local","remark":"on","uri":"socks://on"},
 			{"type":"local","remark":"off","uri":"socks://off"},
+			{"type":"local","remark":"vpn","uri":"socks://stale"},
+			{"type":"external","remark":"vpn","uri":"socks://keep"},
 			{"type":"external","remark":"off","uri":"socks://ext"}
 		]`),
 	}
@@ -45,7 +51,7 @@ func TestSubsSkipDisabledInbounds(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(decoded) != "socks://on\nsocks://ext" {
+	if string(decoded) != "socks://on\nsocks://keep\nsocks://ext" {
 		t.Fatalf("links = %q, want the enabled local link and the external one", decoded)
 	}
 

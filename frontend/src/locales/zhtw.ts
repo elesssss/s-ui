@@ -1,4 +1,13 @@
 export default {
+  l2tp: {
+    description: "僅支援 IPv4，位址池使用 /16 至 /29 私有網段。NAT-T 固定使用 UDP 4500。",
+    listen: "監聽 IPv4",
+    port: "IKE 連接埠",
+    public: "伺服器公網 IPv4",
+    psk: "IPsec 預共用金鑰（PSK）",
+    pool: "IPv4 位址池（CIDR）",
+    refresh: "重新產生 PSK",
+  },
   success: "成功",
   failed: "失敗",
   enable: "啟用",

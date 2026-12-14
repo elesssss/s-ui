@@ -1,4 +1,13 @@
 export default {
+  l2tp: {
+    description: "Chỉ dùng IPv4 với dải riêng /16 đến /29. NAT-T dùng UDP 4500.",
+    listen: "IPv4 lắng nghe",
+    port: "Cổng IKE",
+    public: "IPv4 công cộng của máy chủ",
+    psk: "Khóa chia sẻ IPsec (PSK)",
+    pool: "Dải IPv4 (CIDR)",
+    refresh: "Tạo PSK mới",
+  },
   success: "Thành công",
   failed: "Thất bại",
   enable: "Kích hoạt",

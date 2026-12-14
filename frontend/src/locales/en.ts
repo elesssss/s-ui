@@ -1,4 +1,13 @@
 export default {
+  l2tp: {
+    description: "Use IPv4 with a private /16 to /29 pool. NAT-T uses UDP 4500.",
+    listen: "Listen IPv4",
+    port: "IKE port",
+    public: "Public server IPv4",
+    psk: "IPsec pre-shared key",
+    pool: "IPv4 pool (CIDR)",
+    refresh: "Generate a new PSK",
+  },
   success: "success",
   failed: "failed",
   enable: "Enable",

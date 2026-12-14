@@ -149,8 +149,8 @@ const Data = defineStore('Data', {
         configBase: object === 'config' ? this.configStamp : undefined,
       }
       const msg = await HttpUtils.post<LoadedData>('api/save', postData)
-      if (!msg.success && object === 'config') {
-        // Refused, most likely as stale: fetch everything on the next poll.
+      if (!msg.success && ['config', 'clients', 'inbounds'].includes(object)) {
+        // A listener update may have failed after commit. Reload the stored state.
         this.lastLoad = 0
       }
       if (msg.success) {

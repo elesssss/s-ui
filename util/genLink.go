@@ -29,6 +29,9 @@ func JoinRemark(clientRemark, inboundRemark string) string {
 }
 
 func LinkGenerator(clientConfig json.RawMessage, i *model.Inbound, hostname string, clientRemark string) []string {
+	if i.Type == "l2tp" {
+		return nil
+	}
 	inbound, err := i.MarshalFull()
 	if err != nil {
 		return []string{}
